@@ -13,7 +13,7 @@ jobs:
 
   trivy:
     needs: [build-rock]
-    uses: ./.github/workflows/trivy.yaml
+    uses: ./.github/workflows/trivy.yml
     with:
       submit_dependency_graph: true
     permissions:
