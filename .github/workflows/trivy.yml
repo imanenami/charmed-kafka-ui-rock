@@ -1,42 +1,76 @@
-name: Trivy Security Scanner
+# Copyright 2026 Canonical Ltd.
+# See LICENSE file for licensing details.
+
+name: Trivy scan
+
 on:
-  push:
-    branches:
-      - main
-  pull_request:
+  workflow_call:
+    inputs:
+      submit_dependency_graph:
+        description: "Submit SBOM to GitHub Dependency Graph"
+        required: false
+        type: boolean
+        default: false
 
 jobs:
-  build:
-    uses: ./.github/workflows/build.yaml
   scan:
     name: Trivy scan
-    needs: build
-    runs-on: ubuntu-20.04
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        arch: [amd64, arm64]
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v3
-      - name: Install skopeo
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Install rockcraft (for skopeo)
         run: |
-          sudo snap install --devmode --channel edge skopeo
-      - uses: actions/download-artifact@v3
+          sudo snap install rockcraft --classic
+
+      - name: Download artifact
+        uses: actions/download-artifact@v8
         with:
-          name: charmed-kafka-ui
-      - name: Import locally
+          pattern: packed-rock-*
+          merge-multiple: true
+
+      - name: Cache Trivy DB
+        uses: actions/cache@v4
+        with:
+          path: .cache/trivy
+          key: ${{ runner.os }}-trivy-${{ github.run_id }}
+          restore-keys: |
+            ${{ runner.os }}-trivy-
+
+      - name: Import image locally
         run: |
-          sudo skopeo --insecure-policy copy \
-            oci-archive:${{ needs.build.outputs.rock }} \
-            docker-daemon:trivy/charmed-kafka-ui:test
+          rockcraft.skopeo --insecure-policy copy \
+            oci-archive:$(find . -type f -name "*${{ matrix.arch }}.rock") \
+            docker-daemon:trivy/charmed-kafka-ui-${{ matrix.arch }}:${{ github.sha }}
 
       - name: Run Trivy vulnerability scanner
-        uses: aquasecurity/trivy-action@master
+        uses: aquasecurity/trivy-action@a9c7b0f06e461e9d4b4d1711f154ee024b8d7ab8
+        # v0.36.0
         with:
-          image-ref: 'trivy/charmed-kafka-ui:test'
-          format: 'sarif'
-          output: 'trivy-results.sarif'
-          severity: 'MEDIUM,HIGH,CRITICAL'
+          image-ref: "trivy/charmed-kafka-ui-${{ matrix.arch }}:${{ github.sha }}"
+          format: "sarif"
+          output: "trivy-results.sarif"
+          severity: "MEDIUM,HIGH,CRITICAL"
+          trivyignores: .trivyignore
 
       - name: Upload Trivy scan results to GitHub Security tab
-        uses: github/codeql-action/upload-sarif@v2
+        uses: github/codeql-action/upload-sarif@v4
         if: always()
         with:
-          sarif_file: 'trivy-results.sarif'
+          sarif_file: "trivy-results.sarif"
+          category: ${{ matrix.arch }}
+
+      - name: Run Trivy in GitHub SBOM mode and submit results to Dependency Graph
+        uses: aquasecurity/trivy-action@a9c7b0f06e461e9d4b4d1711f154ee024b8d7ab8
+        # v0.36.0
+        if: ${{ inputs.submit_dependency_graph }}
+        with:
+          scan-type: "image"
+          format: "github"
+          output: "dependency-results-${{ matrix.arch }}.sbom.json"
+          image-ref: "trivy/charmed-kafka-ui-${{ matrix.arch }}:${{ github.sha }}"
+          github-pat: ${{ secrets.GITHUB_TOKEN }}
