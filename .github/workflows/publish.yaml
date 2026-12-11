@@ -23,7 +23,7 @@ jobs:
   release:
     name: Release rock
     needs: [build-rock]
-    uses: canonical/data-platform-workflows/.github/workflows/release_rock_edge.yaml@v56
+    uses: imanenami/data-platform-workflows/.github/workflows/release_rock_edge.yaml@main
     with:
       artifact-prefix: ${{ needs.build-rock.outputs.artifact-prefix }}
     permissions:
